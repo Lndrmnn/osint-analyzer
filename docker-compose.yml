@@ -1,0 +1,75 @@
+version: '3.8'
+
+services:
+  # -------------------------------------------------------------------
+  # Database Service: PostgreSQL 15
+  # -------------------------------------------------------------------
+  db:
+    image: postgres:15-alpine
+    container_name: osint_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-osint_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secure_password_example_123}
+      POSTGRES_DB: ${POSTGRES_DB:-osint_db}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - osint_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-osint_user} -d ${POSTGRES_DB:-osint_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # -------------------------------------------------------------------
+  # Backend Service: FastAPI + Python 3.11 + Playwright
+  # -------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: osint_backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-osint_user}:${POSTGRES_PASSWORD:-secure_password_example_123}@db:5432/${POSTGRES_DB:-osint_db}
+      SECRET_KEY: ${SECRET_KEY:-default_secret_key_change_in_prod}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - screenshots_data:/app/screenshots
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - osint_net
+
+  # -------------------------------------------------------------------
+  # Frontend Service: React + Vite + Nginx Reverse Proxy
+  # -------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-}
+    container_name: osint_frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:80"
+    depends_on:
+      - backend
+    networks:
+      - osint_net
+
+volumes:
+  postgres_data:
+    driver: local
+  screenshots_data:
+    driver: local
+
+networks:
+  osint_net:
+    driver: bridge
